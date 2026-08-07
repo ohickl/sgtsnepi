@@ -233,7 +233,7 @@ void kl_minimization(coord* y,
         double iterTime = tsne_stop_timer("QQ", start);
         std::cout << "Iteration " << iter
                   << ": error is " << C
-                  << " (50 iterations in " << iterTime
+                  << " (" << iterPrint << " iterations in " << iterTime
                   << " seconds)"
                   << std::endl;
 
