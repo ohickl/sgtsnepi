@@ -33,7 +33,7 @@ typedef struct {
   double momentum       = 0.5;         //!< Momentum start value
   double final_momentum = 0.8;         //!< Momentum end value
   int    momSwitchIter  = 250;         //!< Iteration at which momentum switches
-  double conv_tol       = 1e-5;        //!< Convergence tolerance on |KL error change|; 0 disables early exit
+  double conv_tol       = 0.01;       //!< Relative convergence tolerance |ΔKL|/KL; 0 disables early exit
   int    conv_checks    = 3;           //!< Consecutive stable checks that trigger early exit
   int    n         = 0;         //!< Number of vertices
   double h         = -1;        //!< Grid side length (accuracy control)

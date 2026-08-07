@@ -243,12 +243,17 @@ void kl_minimization(coord* y,
 
       // ----- Convergence-based early exit
       // Compare the KL error against the previous check; break out once
-      // the change stays below conv_tol for conv_checks consecutive checks.
+      // the RELATIVE change |dKL|/KL stays below conv_tol for conv_checks
+      // consecutive checks (openTSNE-style 1% rule). An absolute tolerance
+      // on KL (magnitude ~1-2) is unreachable in the late phase and causes
+      // effectively unbounded runs, so -q is interpreted as a relative tol.
       if (conv_tol > 0 && iter > 0) {
-        if (std::fabs(C - err_prev) < conv_tol) {
+        double rel_change = (C > 0) ? std::fabs(C - err_prev) / C : 0.0;
+        if (rel_change < conv_tol) {
           if (++conv_streak >= conv_checks) {
             std::cout << "Convergence detected at iteration " << iter + 1
-                      << ": |error change| < " << conv_tol
+                      << ": relative error change " << rel_change
+                      << " < " << conv_tol
                       << " for " << conv_checks
                       << " consecutive checks; stopping early (maxIter = "
                       << params.maxIter << ")" << std::endl;
