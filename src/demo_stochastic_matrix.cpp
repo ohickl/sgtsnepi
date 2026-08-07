@@ -42,7 +42,7 @@ int main(int argc, char **argv)
   // Shut GetOpt error messages down (return '?'): 
   opterr = 0;
 
-  while ( (opt = getopt(argc, argv, "l:d:a:m:e:h:p:")) != -1 ) { 
+  while ( (opt = getopt(argc, argv, "l:d:a:m:e:h:p:t:M:F:c:")) != -1 ) { 
     switch ( opt ) {
     case 'l':
       sscanf(optarg, "%lf", &params.lambda);
@@ -64,6 +64,18 @@ int main(int argc, char **argv)
       break;
     case 'h':
       sscanf(optarg, "%lf", &params.h);
+      break;
+    case 't':
+      sscanf(optarg, "%lf", &params.eta);
+      break;
+    case 'M':
+      sscanf(optarg, "%lf", &params.momentum);
+      break;
+    case 'F':
+      sscanf(optarg, "%lf", &params.final_momentum);
+      break;
+    case 'c':
+      params.momSwitchIter = atoi(optarg);
       break;
     case '?':  // unknown option...
       std::cerr << "Unknown option: '" << char(optopt) << "'!" << std::endl;
