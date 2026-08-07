@@ -136,6 +136,7 @@ void kl_minimization(coord* y,
   
   double timeFattr = 0.0;
   double timeFrep  = 0.0;
+  double stageAcc[6] = {0,0,0,0,0,0};
 
   struct timeval start;
 
@@ -198,11 +199,16 @@ void kl_minimization(coord* y,
   for(int iter = 0; iter < max_iter; iter++) {
 
     // ----- Gradient calculation
-    if (timeInfo == nullptr)
-      zeta = compute_gradient(dy, &timeFrep, &timeFattr, params, y, csb);
-    else
+    if (timeInfo == nullptr) {
+      double perIter[6];
+      zeta = compute_gradient(dy, &timeFrep, &timeFattr, params, y, csb,
+                              perIter);
+      for (int s = 0; s < 6; s++) stageAcc[s] += perIter[s];
+    } else {
       zeta = compute_gradient(dy, &timeFrep, &timeFattr, params, y, csb,
                               timeInfo[iter]);
+      for (int s = 0; s < 6; s++) stageAcc[s] += timeInfo[iter][s];
+    }
     // ----- Position update
     update_positions<coord>(dy, uy, n, d, y, gains, momentum, eta);
 
@@ -264,6 +270,14 @@ void kl_minimization(coord* y,
             << "%] |  Repulsive forces: " << timeFrep
             << " sec [" << timeFrep / (timeFattr + timeFrep) * 100
             << "%]" << std::endl;
+  std::cout << " Per-stage: PQ=" << stageAcc[0]
+            << " Gridding=" << stageAcc[1]
+            << " S2G=" << stageAcc[2]
+            << " G2G=" << stageAcc[3]
+            << " G2S=" << stageAcc[4]
+            << " F&Z=" << stageAcc[5]
+            << " [sum=" << (stageAcc[0]+stageAcc[1]+stageAcc[2]+stageAcc[3]+stageAcc[4]+stageAcc[5])
+            << "]" << std::endl;
 
 
   delete [] dy;
