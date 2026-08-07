@@ -132,7 +132,7 @@ void kl_minimization(coord* y,
   // ----- t-SNE hard coded parameters - Same as in vdM's code
   int    stop_lying_iter = params.earlyIter, mom_switch_iter = params.momSwitchIter;
   double momentum = params.momentum, final_momentum = params.final_momentum;
-  int    iterPrint = 50;
+  int    iterPrint = 125;  // Check cadence (matches openTSNE opt_cycle)
   
   double timeFattr = 0.0;
   double timeFrep  = 0.0;
@@ -168,11 +168,10 @@ void kl_minimization(coord* y,
   }
 
   // ----- Convergence-based early exit parameters
-  // 0 tolerance disables early exit; otherwise stop after conv_checks
-  // consecutive error checks whose change stays below conv_tol.
+  // 0 tolerance disables early exit; otherwise stop on the FIRST sign-aware
+  // improvement check (every iterPrint iterations) that fails to improve
+  // the KLD by at least conv_tol relative to the current error.
   double conv_tol = params.conv_tol;
-  int    conv_checks = params.conv_checks;
-  int    conv_streak = 0;
   matval err_prev = 0;
 
   coord zeta = 0;
@@ -241,26 +240,26 @@ void kl_minimization(coord* y,
         start = tsne_start_timer();
       }
 
-      // ----- Convergence-based early exit
-      // Compare the KL error against the previous check; break out once
-      // the RELATIVE change |dKL|/KL stays below conv_tol for conv_checks
-      // consecutive checks (openTSNE-style 1% rule). An absolute tolerance
-      // on KL (magnitude ~1-2) is unreachable in the late phase and causes
-      // effectively unbounded runs, so -q is interpreted as a relative tol.
+      // ----- Convergence-based early exit (openTSNE-style, single sign-aware check)
+      // Every iterPrint iterations compare the KLD against the previous check.
+      // With a fixed learning rate and momentum the gradient descent ORBITS a
+      // local minimum on real data: the KLD oscillates ±3-5% around a plateau,
+      // so the old 3-consecutive |dKL|/KL < tol% rule never fired and every
+      // run burned all maxIter iterations. openTSNE (pca_tsne.optimize, opt_cycle
+      // = 125) instead stops on a SINGLE sign-aware check per block:
+      //   improve = kl_prev - kl;   stop when improve <= tol * kl
+      // i.e. improvement fell below 1% OR the error regressed (improve < 0,
+      // which makes the condition true because the RHS is non-negative).
+      // params.conv_checks is ignored by the GD loop (kept for ABI compat).
       if (conv_tol > 0 && iter > 0) {
-        double rel_change = (C > 0) ? std::fabs(C - err_prev) / C : 0.0;
-        if (rel_change < conv_tol) {
-          if (++conv_streak >= conv_checks) {
-            std::cout << "Convergence detected at iteration " << iter + 1
-                      << ": relative error change " << rel_change
-                      << " < " << conv_tol
-                      << " for " << conv_checks
-                      << " consecutive checks; stopping early (maxIter = "
-                      << params.maxIter << ")" << std::endl;
-            break;
-          }
-        } else {
-          conv_streak = 0;
+        double improvement = err_prev - C;
+        if (improvement <= C * conv_tol) {
+          std::cout << "Convergence detected at iteration " << iter + 1
+                    << ": improvement < tol% (KLD prev->cur: "
+                    << err_prev << " -> " << C
+                    << ", tol = " << conv_tol << "); stopping early (maxIter = "
+                    << params.maxIter << ")" << std::endl;
+          break;
         }
       }
       err_prev = C;

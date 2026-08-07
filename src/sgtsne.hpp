@@ -33,8 +33,8 @@ typedef struct {
   double momentum       = 0.5;         //!< Momentum start value
   double final_momentum = 0.8;         //!< Momentum end value
   int    momSwitchIter  = 250;         //!< Iteration at which momentum switches
-  double conv_tol       = 0.01;       //!< Relative convergence tolerance |ΔKL|/KL; 0 disables early exit
-  int    conv_checks    = 3;           //!< Consecutive stable checks that trigger early exit
+  double conv_tol       = 0.01;       //!< Sign-aware RELATIVE improvement tolerance (fraction of KLD); stop when (prev_kl - kl) <= tol * kl, i.e. improvement < tol or regression; 0 disables early exit
+  int    conv_checks    = 3;           //!< [ABI compat] ignored by the GD loop: the single sign-aware improvement check replaces the old consecutive-streak rule
   int    n         = 0;         //!< Number of vertices
   double h         = -1;        //!< Grid side length (accuracy control)
   bool   dropLeaf  = false;     //!< Drop edges originating from leaf nodes?
