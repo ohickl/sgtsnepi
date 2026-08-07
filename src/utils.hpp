@@ -45,6 +45,18 @@ static inline double sign(double x) { return (x == .0 ? .0 : (x < .0 ? -1.0 : 1.
 */
 sparse_matrix buildPFromMTX( const char *filename );
 
+//! Build sparse CSC matrix from the binary SGTSNEPI_CSR format
+/*!
+  Format: 12-byte magic "SGTSNEPI_CSR", then uint64 m, uint64 n, uint64 nnz,
+  then nnz x uint32 rows, nnz x uint32 cols, nnz x float64 values (0-based
+  COO, row-major). Native endianness (host and container are both x86-64).
+  buildPFromMTX() routes to this reader when it detects the magic header.
+
+  \param filename  Name of the binary CSR file
+  \return          The CSC matrix
+*/
+sparse_matrix buildPFromCSR( const char *filename );
+
 //! Read high-dimensional data points from Matrix Market file.
 /*!
 
@@ -63,6 +75,18 @@ double * readXfromMTX( const char *filename, int *n, int *d );
   \param d      Number of embedding dimensions
 */
 void extractEmbedding( double *y, int n, int d );
+
+//! Save embedding in a binary file, named embedding.bin (demo alias)
+/*!
+  Thin wrapper used by demo_stochastic_matrix so the binary export stays
+  callable alongside extractEmbeddingText. Kept separate from the MEX-facing
+  extractEmbedding for a stable ABI.
+
+  \param y      Embedding coordinates [d-by-n]
+  \param n      Number of data points
+  \param d      Number of embedding dimensions
+*/
+void extractEmbeddingBinary( double *y, int n, int d );
 
 //! Save embedding in a text file, named embedding.bin
 /*!

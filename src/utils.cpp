@@ -8,6 +8,7 @@
 
 #include "utils.hpp"
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <stdio.h>
 #include <fstream>
@@ -48,7 +49,27 @@ double randn() {
   return x;
 }
 
+//! Magic bytes of the binary CSR format (see buildPFromCSR).
+static const char SGTSNEPI_CSR_MAGIC[] = "SGTSNEPI_CSR";
+static const size_t SGTSNEPI_CSR_MAGIC_LEN = sizeof( SGTSNEPI_CSR_MAGIC ) - 1;
+
 sparse_matrix buildPFromMTX( const char *filename ){
+
+  // ----- detect the binary SGTSNEPI_CSR format and route to buildPFromCSR
+  // so a single entry point (and the existing .mtx test fixtures) keep
+  // working while the demo accepts the faster binary graph as well.
+  {
+    std::ifstream probe( filename, std::ios::binary );
+    if ( probe ) {
+      char magic[12];
+      probe.read( magic, SGTSNEPI_CSR_MAGIC_LEN );
+      if ( probe.gcount() == (std::streamsize) SGTSNEPI_CSR_MAGIC_LEN &&
+           std::memcmp( magic, SGTSNEPI_CSR_MAGIC, SGTSNEPI_CSR_MAGIC_LEN ) == 0 ) {
+        probe.close();
+        return buildPFromCSR( filename );
+      }
+    }
+  }
 
   // ~~~~~~~~~~ variable declarations
   sparse_matrix P;
@@ -124,12 +145,107 @@ sparse_matrix buildPFromMTX( const char *filename ){
 }
 
 
+sparse_matrix buildPFromCSR( const char *filename ){
+
+  // ~~~~~~~~~~ open the file in binary mode
+  std::ifstream fin( filename, std::ios::binary );
+  if ( !fin ) {
+    std::cerr << "Error: cannot open binary CSR file '" << filename
+              << "'" << std::endl;
+    exit(1);
+  }
+
+  // ----- read and validate the magic header
+  char magic[12];
+  fin.read( magic, SGTSNEPI_CSR_MAGIC_LEN );
+  if ( fin.gcount() != (std::streamsize) SGTSNEPI_CSR_MAGIC_LEN ||
+       std::memcmp( magic, SGTSNEPI_CSR_MAGIC, SGTSNEPI_CSR_MAGIC_LEN ) != 0 ) {
+    std::cerr << "Error: '" << filename
+              << "' is not a SGTSNEPI_CSR binary file" << std::endl;
+    exit(1);
+  }
+
+  // ----- read the defining parameters (uint64 header)
+  uint64_t m64 = 0, n64 = 0, nnz64 = 0;
+  fin.read( reinterpret_cast<char *>(&m64), sizeof(uint64_t) );
+  fin.read( reinterpret_cast<char *>(&n64), sizeof(uint64_t) );
+  fin.read( reinterpret_cast<char *>(&nnz64), sizeof(uint64_t) );
+
+  sparse_matrix P;
+  P.m   = static_cast<int>( m64 );
+  P.n   = static_cast<int>( n64 );
+  P.nnz = static_cast<int>( nnz64 );
+
+  if ( P.nnz < 0 || P.nnz > 2000000000 ) {
+    std::cerr << "Error: implausible nnz " << nnz64
+              << " in binary CSR file '" << filename << "'" << std::endl;
+    exit(1);
+  }
+
+  // ----- read the raw COO arrays (0-based, row-major)
+  matidx *row_coo = new matidx [P.nnz];
+  matidx *col_coo = new matidx [P.nnz];
+  matval *val_coo = new matval [P.nnz];
+
+  fin.read( reinterpret_cast<char *>(row_coo), sizeof(matidx) * P.nnz );
+  fin.read( reinterpret_cast<char *>(col_coo), sizeof(matidx) * P.nnz );
+  fin.read( reinterpret_cast<char *>(val_coo), sizeof(matval) * P.nnz );
+  fin.close();
+
+  // ~~~~~~~~~~ transform COO (0-based) to CSC
+  P.val = new matval [P.nnz];
+  P.row = new matidx [P.nnz];
+  P.col = new matidx [P.n+1] ();
+
+  // ----- find the correct column sizes
+  for (int l = 0; l < P.nnz; l++){
+    P.col[ col_coo[l] ]++;
+  }
+
+  for(int i = 0, cumsum = 0; i < P.n; i++){
+    int temp = P.col[i];
+    P.col[i] = cumsum;
+    cumsum += temp;
+  }
+  P.col[P.n] = P.nnz;
+
+  // ----- copy the row indices to the correct place
+  for (int l = 0; l < P.nnz; l++){
+    int col = col_coo[l];
+    int dst = P.col[col];
+    P.row[dst] = row_coo[l];
+    P.val[dst] = val_coo[l];
+    P.col[ col ]++;
+  }
+
+  // ----- revert the column pointers
+  for(int i = 0, last = 0; i < P.n; i++) {
+    int temp = P.col[i];
+    P.col[i] = last;
+    last = temp;
+  }
+
+  // ~~~~~~~~~~ deallocate memory
+  delete [] val_coo;
+  delete [] row_coo;
+  delete [] col_coo;
+
+  // ~~~~~~~~~~ return value
+  return P;
+
+}
+
+
 void extractEmbeddingText( double *y, int n, int d ){
 
   std::ofstream f ("embedding.txt");
 
   if (f.is_open())
     {
+      // Full round-trip precision (max_digits10 for double = 17): the text
+      // export must be exactly as precise as the binary export so
+      // np.loadtxt(embedding.txt) == np.fromfile(embedding.bin).
+      f.precision( 17 );
       for (int i = 0 ; i < n ; i++ ){
         for (int j = 0 ; j < d ; j++ ){
           f << y[i*d + j] << " ";
@@ -151,6 +267,11 @@ void extractEmbedding( double *y, int n, int d ){
   fwrite(y , sizeof(double), n*d, pFile);
   fclose(pFile);
   return;
+}
+
+
+void extractEmbeddingBinary( double *y, int n, int d ){
+  extractEmbedding( y, n, d );
 }
 
 #ifndef OPENCILK

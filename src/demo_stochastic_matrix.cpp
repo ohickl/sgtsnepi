@@ -56,8 +56,12 @@ void printUsage(){
     "                 vs the graph and -d) warns and falls back to random init\n"
     "                 (the default when -i is not given).\n"
     "\n"
-    "Output: embedding.txt (n rows x d columns, row-major) in the current\n"
-    "working directory.\n";
+    "Output: embedding.txt (n rows x d columns, row-major) AND embedding.bin\n"
+    "(n x d float64, row-major) in the current working directory.\n"
+    "\n"
+    "The graph file may be a Matrix Market .mtx text file or the binary\n"
+    "SGTSNEPI_CSR format (magic \"SGTSNEPI_CSR\", uint64 m/n/nnz, then uint32\n"
+    "rows/cols + float64 values in 0-based COO); the format is auto-detected.\n";
 }
 
 //! Read an initial-embedding file into a row-major n-by-d vector.
@@ -200,6 +204,7 @@ int main(int argc, char **argv)
 
   // ~~~~~~~~~~ export results
   extractEmbeddingText( y, params.n, params.d );
+  extractEmbeddingBinary( y, params.n, params.d );
 
   // ~~~~~~~~~~ print instruction to show the graph
   std::cout << std::endl << " If gnuplot is installed, issue" << std::endl << std::endl
