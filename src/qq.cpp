@@ -9,7 +9,7 @@
 
 #include <iostream>
 #include <cilk/cilk.h>
-#include <cilk/reducer_opadd.h>
+#include <cilk/opadd_reducer.h>
 #include <limits>
 #include <cmath>
 
@@ -55,10 +55,10 @@ coord computeFrepulsive_exact(coord * frep,
     }
   }
 
-  cilk::reducer_opadd<coord> zeta_reducer(0.0);
+  coord cilk_reducer(cilk::zero<coord>, cilk::plus<coord>) zeta_reducer = 0;
   cilk_for (int i = 0; i < N; i++)
-    *zeta_reducer += zetaVec[i];
-  coord zeta = zeta_reducer.get_value();
+    zeta_reducer += zetaVec[i];
+  coord zeta = zeta_reducer;
 
   cilk_for (int i = 0; i < N; i++)
     for (int j = 0; j < d; j++)

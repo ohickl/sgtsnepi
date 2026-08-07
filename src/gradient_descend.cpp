@@ -15,7 +15,7 @@
 #include <cfloat>
 #include <cstdlib>
 #include <cilk/cilk.h>
-#include <cilk/reducer_opadd.h>
+#include <cilk/opadd_reducer.h>
 
 #include "timers.hpp"
 #include "qq.hpp"
@@ -56,10 +56,10 @@ void update_positions(dataPoint * const dY,
   // find mean
   dataPoint meany[no_dims];
   for (int i = 0; i < no_dims; i++){
-    cilk::reducer_opadd<dataPoint> meany_reducer(0.0);
+    dataPoint cilk_reducer(cilk::zero<dataPoint>, cilk::plus<dataPoint>) meany_reducer = 0;
     cilk_for (int j = i; j < N*no_dims; j += no_dims)
-      *meany_reducer += Y[j];
-    meany[i] = meany_reducer.get_value() / N;
+      meany_reducer += Y[j];
+    meany[i] = meany_reducer / N;
   }
 
   // zero-mean
