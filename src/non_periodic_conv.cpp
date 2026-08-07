@@ -497,115 +497,129 @@ void conv3dnopad( double * const PhiGrid,
                   const uint32_t nVec,
                   const uint32_t nDim,
                   const uint32_t nProc ) {
-  
+
   // ~~~~~~~~~~~~~~~~~~~~ DEFINE VARIABLES
-  fftw_complex *K, *X, *w;
-  std::complex<double> *Kc, *Xc, *wc;
+  // Per-octant scratch buffers let the eight even/odd octants of the
+  // convolution run concurrently on private arrays. The buffers are cached
+  // per thread (capacity-tracked) and reused across calls: conv3dnopad runs
+  // once per gradient-descent iteration, and re-allocating ~8 grid-sized
+  // complex arrays every iteration costs more (mmap/munmap churn) than the
+  // convolution it serves, so the allocation is amortised instead.
+  struct Scratch {
+    fftw_complex *K[8]  = {0,0,0,0,0,0,0,0};
+    fftw_complex *X[8]  = {0,0,0,0,0,0,0,0};
+    double       *PG[8] = {0,0,0,0,0,0,0,0};
+    fftw_complex *w     = 0;
+    size_t        gcap  = 0;   // capacity in grid cells (K)
+    size_t        vcap  = 0;   // capacity in grid cells x vectors (X, PG)
+  };
+  static thread_local Scratch g3;
+
+  std::complex<double> *wc;
   fftw_plan planc_kernel, planc_rhs, planc_inverse;
-  
+
   // get h^2
   double hsq = h*h;
-  
+
   // find the size of the last dimension in FFTW (add padding)
   uint32_t n1=nGridDims[0];
   uint32_t n2=nGridDims[1];
   uint32_t n3=nGridDims[2];
+  size_t gsz = (size_t)n1 * n2 * n3;
 
   int rank = 3;
   int n[] = {static_cast<int>(n1), static_cast<int>(n2), static_cast<int>(n3)};
-  int howmany = nVec;
-  int idist = n1*n2*n3;
-  int odist = n1*n2*n3;
   int istride = 1;
   int ostride = 1;
   int *inembed = NULL, *onembed = NULL;
 
-  // allocate memory for kernel and RHS FFTs
-  K = (fftw_complex *) fftw_malloc( n1 * n2 * n3 * sizeof(fftw_complex) );
-  X = (fftw_complex *) fftw_malloc( n1 * n2 * n3 * nVec * sizeof(fftw_complex) );
-  w = (fftw_complex *) fftw_malloc( n1 * sizeof(fftw_complex) );
-
-  Kc = reinterpret_cast<std::complex<double> *> (K);
-  Xc = reinterpret_cast<std::complex<double> *> (X);
-  wc = reinterpret_cast<std::complex<double> *> (w);
+  // grow the cached scratch buffers only when the grid demands more capacity
+  if (g3.gcap < gsz || g3.vcap < gsz*nVec) {
+    for (int q = 0; q < 8; q++) {
+      if (g3.K[q]) fftw_free(g3.K[q]);
+      if (g3.X[q]) fftw_free(g3.X[q]);
+      if (g3.PG[q]) fftw_free(g3.PG[q]);
+    }
+    if (g3.w) fftw_free(g3.w);
+    for (int q = 0; q < 8; q++) {
+      g3.K[q] = (fftw_complex *) fftw_malloc( gsz * sizeof(fftw_complex) );
+      g3.X[q] = (fftw_complex *) fftw_malloc( gsz * nVec * sizeof(fftw_complex) );
+      g3.PG[q] = (double *) fftw_malloc( gsz * nVec * sizeof(double) );
+    }
+    g3.w = (fftw_complex *) fftw_malloc( n1 * sizeof(fftw_complex) );
+    g3.gcap = gsz;
+    g3.vcap = gsz * nVec;
+  }
+  wc = reinterpret_cast<std::complex<double> *> (g3.w);
 
   // get twiddle factors
   cilk_for (uint32_t i=0; i<nGridDims[0]; i++)
     wc[i] = std::polar(1.0, -2*pi*i/(2*nGridDims[0]) );
-  
-  cilk_for (long int i = 0; i < n1*n2*n3; i++)
-    Kc[i] = 0.0;
-  cilk_for (long int i = 0; i < n1*n2*n3*nVec; i++)
-    Xc[i] = 0.0;
 
   // ~~~~~~~~~~~~~~~~~~~~ SETUP PARALLELISM
 
 #ifndef FFTW_NO_PARALLEL
   fftw_init_threads();
-  fftw_plan_with_nthreads(nProc);
+  fftw_plan_with_nthreads(1);
 #endif
-  
+
   // ~~~~~~~~~~~~~~~~~~~~ SETUP FFTW PLANS
+  // All octants share these read-only plans and apply them to their own
+  // scratch arrays through the new-array execute functions (the planner
+  // itself is not thread-safe, so plans are built on the serial path).
+  // FFTW's own threaded solvers are not safe to run concurrently on a shared
+  // plan, so the shared plans are forced single-threaded (fftw_plan_with_nthreads
+  // below) and all parallelism comes from Cilk.
+  planc_kernel = fftw_plan_dft_3d(n1, n2, n3, g3.X[0], g3.X[0], FFTW_FORWARD, FFTW_ESTIMATE);
 
-  planc_kernel = fftw_plan_dft_3d(n1, n2, n3, K, K, FFTW_FORWARD, FFTW_ESTIMATE);
-
-  planc_rhs = fftw_plan_many_dft(rank, n, howmany, X, inembed,
-                                 istride, idist,
-                                 X, onembed,
-                                 ostride, odist,
+  planc_rhs = fftw_plan_many_dft(rank, n, 1, g3.X[0], inembed,
+                                 istride, (int) gsz,
+                                 g3.X[0], onembed,
+                                 ostride, (int) gsz,
                                  FFTW_FORWARD, FFTW_ESTIMATE);
 
-  planc_inverse = fftw_plan_many_dft(rank, n, howmany, X, inembed,
-                                     istride, idist,
-                                     X, onembed,
-                                     ostride, odist,
+  planc_inverse = fftw_plan_many_dft(rank, n, 1, g3.X[0], inembed,
+                                     istride, (int) gsz,
+                                     g3.X[0], onembed,
+                                     ostride, (int) gsz,
                                      FFTW_BACKWARD, FFTW_ESTIMATE);
 
-  // ============================== 8 KERNELS
-  
-  eee( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
+  // ~~~~~~~~~~~~~~~~~~~~ RUN THE EIGHT OCTANTS IN PARALLEL
+  // The cached scratch lives in thread_local storage, which is not safe to
+  // touch from inside a cilk_for body (workers would read their own empty
+  // copy), so hoist the buffer pointers into plain locals first.
+  fftw_complex *Kq[8], *Xq[8];
+  double *PG[8];
+  for (int q = 0; q < 8; q++) { Kq[q] = g3.K[q]; Xq[q] = g3.X[q]; PG[q] = g3.PG[q]; }
+  cilk_for (int q = 0; q < 8; q++)
+    conv3d_octant( q, PG[q], VGrid, Xq[q], Kq[q], wc,
+                   planc_kernel, planc_rhs, planc_inverse,
+                   n1, n2, n3, nVec, hsq );
 
-  oee( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
+  // ~~~~~~~~~~~~~~~~~~~~ REDUCE OCTANT CONTRIBUTIONS
+  // Preserve the original accumulation order (eee, oee, eoe, ooe, eeo, oeo,
+  // eoo, ooo) so the result is deterministic across worker counts and matches
+  // the serial implementation up to FFTW codelet roundoff (sub-ULP).
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] = PG[0][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[1][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[2][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[3][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[4][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[5][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[6][i];
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] += PG[7][i];
 
-  eoe( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
-
-  ooe( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
-
-  eeo( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
-
-  oeo( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
-
-  eoo( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
-
-  ooo( PhiGrid, VGrid, Xc, Kc, wc,
-       planc_kernel, planc_rhs, planc_inverse,
-       n1, n2, n3, nVec, hsq );
-
-
-  for (uint32_t iVec=0; iVec<nVec; iVec++){
-    for (uint32_t k=0; k<n3; k++){
-      for (uint32_t j=0; j<n2; j++){
-        for (uint32_t i=0; i<n1; i++){
-          PhiGrid[ SUB2IND4D(i, j, k, iVec, n1, n2, n3) ] *= 0.125 / ((double) n1*n2*n3);
-        }
-      }
-    }
-  }
-  
+  // ---------- data normalization (unchanged)
+  cilk_for (size_t i = 0; i < gsz*nVec; i++)
+    PhiGrid[i] *= 0.125 / ((double) n1*n2*n3);
 
   // ~~~~~~~~~~~~~~~~~~~~ DESTROY FFTW PLANS
   fftw_destroy_plan( planc_kernel );
@@ -614,10 +628,11 @@ void conv3dnopad( double * const PhiGrid,
 #ifndef FFTW_NO_PARALLEL
   fftw_cleanup_threads();
 #endif
-  
+
   // ~~~~~~~~~~~~~~~~~~~~ DE-ALLOCATE MEMORIES
-  fftw_free( K );
-  fftw_free( X );
-  fftw_free( w );
+  // Scratch buffers stay cached for the next call (capacity-tracked above).
+  // fftw_cleanup_threads() above invalidates plans only; it does not touch
+  // memory allocated by fftw_malloc, so the cached buffers remain usable.
 
 }
+
