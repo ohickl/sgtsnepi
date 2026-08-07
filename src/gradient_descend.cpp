@@ -251,15 +251,23 @@ void kl_minimization(coord* y,
       // i.e. improvement fell below 1% OR the error regressed (improve < 0,
       // which makes the condition true because the RHS is non-negative).
       // params.conv_checks is ignored by the GD loop (kept for ABI compat).
+      // openTSNE parity: the convergence stop is NEVER evaluated before the
+      // main-phase floor (earlyIter + 500). openTSNE's pca_tsne.optimize uses
+      // `main_iter <= 500` as the floor before any early-exit logic, so the
+      // first eligible check here is the first iterPrint multiple >= earlyIter
+      // + 500. Before the floor only err_prev is kept fresh, so the first
+      // eligible check compares against the KLD at the floor.
       if (conv_tol > 0 && iter > 0) {
-        double improvement = err_prev - C;
-        if (improvement <= C * conv_tol) {
-          std::cout << "Convergence detected at iteration " << iter + 1
-                    << ": improvement < tol% (KLD prev->cur: "
-                    << err_prev << " -> " << C
-                    << ", tol = " << conv_tol << "); stopping early (maxIter = "
-                    << params.maxIter << ")" << std::endl;
-          break;
+        if (iter >= params.earlyIter + 500) {
+          double improvement = err_prev - C;
+          if (improvement <= C * conv_tol) {
+            std::cout << "Convergence detected at iteration " << iter + 1
+                      << ": improvement < tol% (KLD prev->cur: "
+                      << err_prev << " -> " << C
+                      << ", tol = " << conv_tol << "); stopping early (maxIter = "
+                      << params.maxIter << ")" << std::endl;
+            break;
+          }
         }
       }
       err_prev = C;
