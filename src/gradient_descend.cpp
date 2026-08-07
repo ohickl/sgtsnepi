@@ -11,6 +11,7 @@
 
 #include <iostream>
 #include "gradient_descend.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cfloat>
 #include <cstdlib>
@@ -130,7 +131,6 @@ void kl_minimization(coord* y,
   // ----- t-SNE hard coded parameters - Same as in vdM's code
   int    stop_lying_iter = params.earlyIter, mom_switch_iter = params.momSwitchIter;
   double momentum = params.momentum, final_momentum = params.final_momentum;
-  double eta    = params.eta;
   int    iterPrint = 50;
   
   double timeFattr = 0.0;
@@ -141,6 +141,24 @@ void kl_minimization(coord* y,
   int    n = params.n;
   int    d = params.d;
   int    max_iter = params.maxIter;
+
+  // ----- Learning rate: native auto-eta (openTSNE LR schedule) unless overridden
+  // A non-positive eta (-t 0, the default) selects
+  //   eta = max(200, min(64e3, n * 0.1))
+  double eta = params.eta;
+  if (eta <= 0) {
+    eta = std::max(200.0, std::min(64e3, n * 0.1));
+    std::cout << "Learning rate eta auto (n = " << n << "): eta = "
+              << eta << std::endl;
+  }
+
+  // ----- Convergence-based early exit parameters
+  // 0 tolerance disables early exit; otherwise stop after conv_checks
+  // consecutive error checks whose change stays below conv_tol.
+  double conv_tol = params.conv_tol;
+  int    conv_checks = params.conv_checks;
+  int    conv_streak = 0;
+  matval err_prev = 0;
 
   coord zeta = 0;
 
@@ -202,6 +220,25 @@ void kl_minimization(coord* y,
 
         start = tsne_start_timer();
       }
+
+      // ----- Convergence-based early exit
+      // Compare the KL error against the previous check; break out once
+      // the change stays below conv_tol for conv_checks consecutive checks.
+      if (conv_tol > 0 && iter > 0) {
+        if (std::fabs(C - err_prev) < conv_tol) {
+          if (++conv_streak >= conv_checks) {
+            std::cout << "Convergence detected at iteration " << iter + 1
+                      << ": |error change| < " << conv_tol
+                      << " for " << conv_checks
+                      << " consecutive checks; stopping early (maxIter = "
+                      << max_iter << ")" << std::endl;
+            break;
+          }
+        } else {
+          conv_streak = 0;
+        }
+      }
+      err_prev = C;
     }
     
   }

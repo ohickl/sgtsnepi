@@ -23,10 +23,13 @@ void printParams(tsneparams P){
             << "Maximum iterations: " << P.maxIter << std::endl
             << "Early exag. iterations: " << P.earlyIter << std::endl
             << "Box side length h: " << P.h << std::endl
-            << "Learning rate η: " << P.eta << std::endl
+            << "Learning rate η: " << P.eta
+            << (P.eta > 0 ? "" : " (auto: max(200, min(64e3, n*0.1)))") << std::endl
             << "Momentum start: " << P.momentum << std::endl
             << "Momentum final: " << P.final_momentum << std::endl
             << "Momentum switch iteration: " << P.momSwitchIter << std::endl
+            << "Convergence tolerance: " << P.conv_tol << std::endl
+            << "Convergence checks: " << P.conv_checks << std::endl
             << "Drop edges originating from leaf nodes? " << P.dropLeaf << std::endl
             << "Number of processes: " << P.np << std::endl;
   

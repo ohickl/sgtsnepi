@@ -29,10 +29,12 @@ typedef struct {
   double alpha     = 12;        //!< Early exaggeration multiplier
   int    maxIter   = 1000;      //!< Maximum number of iterations
   int    earlyIter = 250;       //!< Number of early exaggeration iterations
-  double eta       = 200;       //!< Gradient descent learning rate (learning rate)
+  double eta       = 0;         //!< Gradient descent learning rate; 0 = auto max(200, min(64e3, n*0.1))
   double momentum       = 0.5;         //!< Momentum start value
   double final_momentum = 0.8;         //!< Momentum end value
   int    momSwitchIter  = 250;         //!< Iteration at which momentum switches
+  double conv_tol       = 1e-5;        //!< Convergence tolerance on |KL error change|; 0 disables early exit
+  int    conv_checks    = 3;           //!< Consecutive stable checks that trigger early exit
   int    n         = 0;         //!< Number of vertices
   double h         = -1;        //!< Grid side length (accuracy control)
   bool   dropLeaf  = false;     //!< Drop edges originating from leaf nodes?
