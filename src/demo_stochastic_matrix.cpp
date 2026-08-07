@@ -11,7 +11,10 @@
 
 
 #include <iostream>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 #include <unistd.h>
 
 #include "sgtsne.hpp"
@@ -29,7 +32,10 @@ void printUsage(){
     "  -d <dims>      Embedding dimensions (default 2; 1, 2, 3 supported)\n"
     "  -a <alpha>     Early exaggeration multiplier on the attractive term\n"
     "                 (default 12)\n"
-    "  -m <maxIter>   Maximum gradient-descent iterations (default 1000)\n"
+    "  -m <maxIter>   Maximum gradient-descent iterations (default 1000; -m 0\n"
+    "                 disables the cap and runs until the -q convergence early\n"
+    "                 exit fires; if -q 0 is given as well, clamped to a safe\n"
+    "                 100000 iterations)\n"
     "  -e <earlyIter> Iterations of early exaggeration (default 250)\n"
     "  -h <h>         Grid box side length (default -1; per-dim 0.5/0.7/1.2)\n"
     "  -p <workers>   Desired worker count (default 0; ignored under OpenCilk)\n"
@@ -43,9 +49,57 @@ void printUsage(){
     "                 checks; stop early after 3 consecutive checks below tol\n"
     "                 (default 1e-5; -q 0 disables early exit and runs all\n"
     "                 maxIter iterations)\n"
+    "  -i <initfile>  Text file with the initial embedding coordinates: n rows\n"
+    "                 x d columns of row-major, whitespace-separated values, in\n"
+    "                 the same format as the embedding.txt output. A missing\n"
+    "                 file or an inconsistent shape (row/column count mismatch\n"
+    "                 vs the graph and -d) warns and falls back to random init\n"
+    "                 (the default when -i is not given).\n"
     "\n"
     "Output: embedding.txt (n rows x d columns, row-major) in the current\n"
     "working directory.\n";
+}
+
+//! Read an initial-embedding file into a row-major n-by-d vector.
+/*!
+  The file must contain exactly n rows of d whitespace-separated coordinates
+  each, matching the embedding.txt output format. On success the vector is
+  filled and true is returned; on an unreadable file, a wrong number of rows,
+  or a wrong column count on any row, a warning is printed and false is
+  returned so the caller can fall back to random initialization.
+*/
+static bool readInitFile(const char *path, int n, int d, std::vector<coord> &out){
+  std::ifstream in(path);
+  if (!in) {
+    std::cerr << "Warning: cannot open init file '" << path
+              << "'; using random initialization" << std::endl;
+    return false;
+  }
+  out.clear();
+  out.reserve(static_cast<size_t>(n) * d);
+  std::string line;
+  int rows = 0;
+  while (std::getline(in, line)) {
+    if (line.empty()) continue;   // tolerate trailing/blank lines
+    std::istringstream ls(line);
+    coord v;
+    int cols = 0;
+    while (ls >> v) { out.push_back(v); ++cols; }
+    if (cols != d) {
+      std::cerr << "Warning: init file '" << path << "' row " << rows + 1
+                << " has " << cols << " values; expected " << d
+                << " columns; using random initialization" << std::endl;
+      return false;
+    }
+    ++rows;
+  }
+  if (rows != n) {
+    std::cerr << "Warning: init file '" << path << "' has " << rows
+              << " rows; expected " << n
+              << "; using random initialization" << std::endl;
+    return false;
+  }
+  return true;
 }
 
 int main(int argc, char **argv)
@@ -54,6 +108,7 @@ int main(int argc, char **argv)
   int opt;
   tsneparams params;
   std::string filename = "test.mtx";
+  std::string initfile;
   coord *y;
 
   // ~~~~~~~~~~ parse inputs
@@ -75,7 +130,7 @@ int main(int argc, char **argv)
   // Shut GetOpt error messages down (return '?'): 
   opterr = 0;
 
-  while ( (opt = getopt(argc, argv, "l:d:a:m:e:h:p:t:M:F:c:q:")) != -1 ) { 
+  while ( (opt = getopt(argc, argv, "l:d:a:m:e:h:p:t:M:F:c:q:i:")) != -1 ) { 
     switch ( opt ) {
     case 'l':
       sscanf(optarg, "%lf", &params.lambda);
@@ -113,6 +168,9 @@ int main(int argc, char **argv)
     case 'q':
       sscanf(optarg, "%lf", &params.conv_tol);
       break;
+    case 'i':
+      initfile = optarg;
+      break;
     case '?':  // unknown option...
       std::cerr << "Unknown option: '" << char(optopt) << "'!" << std::endl;
       break;
@@ -133,7 +191,12 @@ int main(int argc, char **argv)
   params.n = P.m;
 
   // ~~~~~~~~~~ Run SG-t-SNE
-  y = sgtsne( P, params );
+  std::vector<coord> y_init;
+  if (!initfile.empty() &&
+      readInitFile(initfile.c_str(), params.n, params.d, y_init))
+    y = sgtsne( P, params, y_init.data() );
+  else
+    y = sgtsne( P, params );
 
   // ~~~~~~~~~~ export results
   extractEmbeddingText( y, params.n, params.d );

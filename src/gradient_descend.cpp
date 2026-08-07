@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cfloat>
 #include <cstdlib>
+#include <climits>
 #include <cilk/cilk.h>
 #include <cilk/opadd_reducer.h>
 
@@ -142,6 +143,19 @@ void kl_minimization(coord* y,
   int    d = params.d;
   int    max_iter = params.maxIter;
 
+  // -m 0 disables the iteration cap: run until the -q convergence early exit
+  // fires. If early exit is also disabled (-q 0), clamp to a sane safety cap
+  // so the run always terminates.
+  if (max_iter <= 0) {
+    max_iter = (params.conv_tol > 0) ? INT_MAX : 100000;
+    std::cout << "Iteration cap disabled (maxIter = " << params.maxIter
+              << "): running until convergence"
+              << ((params.conv_tol > 0)
+                    ? " (early exit on)"
+                    : " (early exit off; safety cap 100000)")
+              << std::endl;
+  }
+
   // ----- Learning rate: native auto-eta (openTSNE LR schedule) unless overridden
   // A non-positive eta (-t 0, the default) selects
   //   eta = max(200, min(64e3, n * 0.1))
@@ -231,7 +245,7 @@ void kl_minimization(coord* y,
                       << ": |error change| < " << conv_tol
                       << " for " << conv_checks
                       << " consecutive checks; stopping early (maxIter = "
-                      << max_iter << ")" << std::endl;
+                      << params.maxIter << ")" << std::endl;
             break;
           }
         } else {
