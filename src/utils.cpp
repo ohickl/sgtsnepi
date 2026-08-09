@@ -32,7 +32,11 @@ void printParams(tsneparams P){
             << "Convergence tolerance: " << P.conv_tol << std::endl
             << "Convergence checks: " << P.conv_checks << std::endl
             << "Drop edges originating from leaf nodes? " << P.dropLeaf << std::endl
-            << "Number of processes: " << P.np << std::endl;
+            << "Number of processes: " << P.np << std::endl
+            << "openTSNE parity schedule: " << (P.parity ? "on" : "off") << std::endl
+            << "EE learning rate η: " << P.ee_eta
+            << (P.ee_eta > 0 ? "" : " (auto: max(2, n/early_exagg))") << std::endl
+            << "EE iteration cap: " << P.eeCap << std::endl;
   
 }
 

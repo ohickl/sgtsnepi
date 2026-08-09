@@ -35,6 +35,9 @@ typedef struct {
   int    momSwitchIter  = 250;         //!< Iteration at which momentum switches
   double conv_tol       = 0.01;       //!< Sign-aware RELATIVE improvement tolerance (fraction of KLD); stop when (prev_kl - kl) <= tol * kl, i.e. improvement < tol or regression; 0 disables early exit
   int    conv_checks    = 3;           //!< [ABI compat] ignored by the GD loop: the single sign-aware improvement check replaces the old consecutive-streak rule
+  double ee_eta         = 0;           //!< [parity] EE-phase learning rate; 0 = auto max(2, floor(n/early_exagg))
+  int    eeCap          = 2000;        //!< [parity] EE-phase iteration cap (openTSNE EE cap)
+  bool   parity         = false;       //!< [parity] enable the openTSNE two-phase schedule (EE + main); default OFF preserves the single-eta behaviour
   int    n         = 0;         //!< Number of vertices
   double h         = -1;        //!< Grid side length (accuracy control)
   bool   dropLeaf  = false;     //!< Drop edges originating from leaf nodes?

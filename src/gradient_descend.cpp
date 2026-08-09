@@ -16,6 +16,7 @@
 #include <cfloat>
 #include <cstdlib>
 #include <climits>
+#include <limits>
 #include <cilk/cilk.h>
 #include <cilk/opadd_reducer.h>
 
@@ -124,10 +125,164 @@ double compute_gradient(dataPoint *dy,
   return zeta;
 }
 
+/*!
+  \brief openTSNE two-phase gradient-descent schedule.
+
+  Reproduces binny1's pca_tsne.embed() GD schedule (EE + main) as closely as
+  this architecture allows:
+
+    EE   : alpha = early_exagg = max(4, min(100, floor(n*0.00025))),
+           eta = max(2, floor(n/early_exagg)), momentum = params.momentum (0.5),
+           floor = params.earlyIter (250), cap = params.eeCap (2000)
+    main : alpha = 1, eta = max(200, min(64e3, n*0.1)),
+           momentum = params.final_momentum (0.8),
+           floor = 500 (openTSNE constant, warm-start off), cap = params.maxIter
+
+  Each phase runs 125-iteration blocks (openTSNE opt_cycle). EE starts with
+  the openTSNE 3-iteration bootstrap. Convergence is openTSNE's sign-aware
+  single check evaluated at block boundaries:
+
+    stop when (prev_kl - kl) <= conv_tol * kl
+
+  The floor is evaluated BEFORE each block, so the first eligible check lands
+  one block past the floor exactly as in openTSNE's while-loop. The reported
+  cost mirrors openTSNE's embedding.kl_divergence: plain KL(P||Q), computed
+  with alpha=1 even during the exaggerated EE phase. Gains and the momentum
+  velocity are carried continuously across the bootstrap/EE/main phases, like
+  openTSNE's persistent gradient_descent optimizer.
+
+  Note: the per-iteration timeInfo array is not filled (the demo passes
+  nullptr; only the MATLAB MEX path uses it, and it does not enable parity).
+*/
+static void kl_minimization_parity(coord* y, tsneparams params,
+                                   BiCsb<matval, matidx> *csb,
+                                   double **timeInfo) {
+  (void) timeInfo;
+  int    n = params.n;
+  int    d = params.d;
+  const int opt_cycle = 125;
+
+  // ----- data-adaptive parameters (openTSNE formulas, int truncation)
+  double ee_alpha = params.alpha;                     // -a; 0 = auto
+  if (ee_alpha <= 0)
+    ee_alpha = std::max(4.0, std::min(100.0, std::floor(n * 0.00025)));
+  double ee_eta = params.ee_eta;                      // -E; 0 = auto
+  if (ee_eta <= 0)
+    ee_eta = std::max(2.0, std::floor(n / ee_alpha));
+  double main_eta = params.eta;                       // -t; 0 = auto
+  if (main_eta <= 0)
+    main_eta = std::max(200.0, std::min(64e3, std::floor(n * 0.1)));
+
+  const int ee_floor   = params.earlyIter;            // -e
+  const int ee_cap     = params.eeCap;                // -C
+  const int main_floor = 500;                         // openTSNE constant (no warm-start)
+  int main_cap   = params.maxIter;                    // -m
+  if (main_cap <= 0) main_cap = INT_MAX;              // -m 0 keeps the unbounded spirit
+  const double conv_tol = params.conv_tol;            // -q; 0 disables early exit
+
+  std::cout << "[openTSNE parity] early_exagg=" << ee_alpha
+            << " lr_ee=" << ee_eta << " lr_main=" << main_eta
+            << " EE floor/cap=" << ee_floor << "/" << ee_cap
+            << " main floor/cap=" << main_floor << "/" << main_cap
+            << " momentum=" << params.momentum << "->" << params.final_momentum
+            << " tol=" << conv_tol << std::endl;
+
+  // ----- allocate once; gains + velocity persist across all phases
+  coord* dy    = new coord [n*d];
+  coord* uy    = new coord [n*d];
+  coord* gains = new coord [n*d];
+  for (int i = 0; i < n*d; i++) { uy[i] = .0; gains[i] = 1.0; }
+
+  double timeFattr = 0.0, timeFrep = 0.0;
+  double stageAcc[6] = {0,0,0,0,0,0};
+
+  auto run_block = [&](int n_iters, double alpha, double eta,
+                       double momentum) -> coord {
+    params.alpha = alpha;
+    coord zeta = 0;
+    for (int it = 0; it < n_iters; it++) {
+      double perIter[6];
+      zeta = compute_gradient(dy, &timeFrep, &timeFattr, params, y, csb, perIter);
+      for (int s = 0; s < 6; s++) stageAcc[s] += perIter[s];
+      update_positions<coord>(dy, uy, n, d, y, gains, momentum, eta);
+    }
+    return zeta;
+  };
+
+  // Reported cost = plain KL(P||Q), matching openTSNE embedding.kl_divergence.
+  auto report_cost = [&](coord zeta) -> matval {
+    return tsne_cost(csb, y, n, d, 1.0, zeta);
+  };
+
+  // ----- EE phase (3-iteration bootstrap, then 125-cycle blocks)
+  coord zeta = run_block(3, ee_alpha, ee_eta, params.momentum);
+  int ee_iter = 3;
+  matval kl_prev = report_cost(zeta);
+  matval kl = kl_prev;
+  matval kl_diff = std::numeric_limits<double>::infinity();
+
+  while (ee_iter <= ee_cap &&
+         (conv_tol <= 0 || ee_iter <= ee_floor || kl_diff > conv_tol * kl)) {
+    zeta = run_block(opt_cycle, ee_alpha, ee_eta, params.momentum);
+    ee_iter += opt_cycle;
+    matval C = report_cost(zeta);
+    kl_diff = kl_prev - C;
+    kl_prev = C;
+    kl = C;
+    std::cout << "EE iteration " << ee_iter << ": error is " << C
+              << " (KLDRC: " << (kl != 0 ? 100.0 * kl_diff / kl : 0.0)
+              << "%)" << std::endl;
+  }
+  std::cout << "EE phase ended after " << ee_iter << " iterations" << std::endl;
+
+  // ----- main phase
+  int main_iter = 0;
+  kl_prev = report_cost(zeta);
+  kl = kl_prev;
+  kl_diff = std::numeric_limits<double>::infinity();
+
+  while (main_iter <= main_cap &&
+         (conv_tol <= 0 || main_iter <= main_floor || kl_diff > conv_tol * kl)) {
+    zeta = run_block(opt_cycle, 1.0, main_eta, params.final_momentum);
+    main_iter += opt_cycle;
+    matval C = report_cost(zeta);
+    kl_diff = kl_prev - C;
+    kl_prev = C;
+    kl = C;
+    std::cout << "Main iteration " << main_iter << ": error is " << C
+              << " (KLDRC: " << (kl != 0 ? 100.0 * kl_diff / kl : 0.0)
+              << "%)" << std::endl;
+  }
+
+  delete [] dy;
+  delete [] uy;
+  delete [] gains;
+
+  std::cout << " --- Time spent in each module --- \n" << std::endl;
+  std::cout << " Attractive forces: " << timeFattr
+            << " sec [" << timeFattr / (timeFattr + timeFrep) * 100
+            << "%] |  Repulsive forces: " << timeFrep
+            << " sec [" << timeFrep / (timeFattr + timeFrep) * 100
+            << "%]" << std::endl;
+  std::cout << " Per-stage: PQ=" << stageAcc[0]
+            << " Gridding=" << stageAcc[1]
+            << " S2G=" << stageAcc[2]
+            << " G2G=" << stageAcc[3]
+            << " G2S=" << stageAcc[4]
+            << " F&Z=" << stageAcc[5]
+            << " [sum=" << (stageAcc[0]+stageAcc[1]+stageAcc[2]+stageAcc[3]+stageAcc[4]+stageAcc[5])
+            << "]" << std::endl;
+}
+
 void kl_minimization(coord* y,
                      tsneparams params, 
                      BiCsb<matval, matidx> *csb,
                      double **timeInfo = nullptr){
+
+  if (params.parity) {
+    kl_minimization_parity(y, params, csb, timeInfo);
+    return;
+  }
 
   // ----- t-SNE hard coded parameters - Same as in vdM's code
   int    stop_lying_iter = params.earlyIter, mom_switch_iter = params.momSwitchIter;
