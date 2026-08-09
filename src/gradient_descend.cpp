@@ -152,9 +152,13 @@ double compute_gradient(dataPoint *dy,
   openTSNE's persistent gradient_descent optimizer.
 
   Note: the per-iteration timeInfo array is not filled (the demo passes
-  nullptr; only the MATLAB MEX path uses it, and it does not enable parity).
+  nullptr; only the MATLAB MEX path uses it, and it does not enable twophase).
+
+  At the end of the run the lowest-KL embedding reached at any block boundary
+  (best-state) is restored into y if the final block regressed above it. Only
+  the coordinates are restored; gains/velocity are left at their final values.
 */
-static void kl_minimization_parity(coord* y, tsneparams params,
+static void kl_minimization_twophase(coord* y, tsneparams params,
                                    BiCsb<matval, matidx> *csb,
                                    double **timeInfo) {
   (void) timeInfo;
@@ -180,7 +184,7 @@ static void kl_minimization_parity(coord* y, tsneparams params,
   if (main_cap <= 0) main_cap = INT_MAX;              // -m 0 keeps the unbounded spirit
   const double conv_tol = params.conv_tol;            // -q; 0 disables early exit
 
-  std::cout << "[openTSNE parity] early_exagg=" << ee_alpha
+  std::cout << "[twophase] early_exagg=" << ee_alpha
             << " lr_ee=" << ee_eta << " lr_main=" << main_eta
             << " EE floor/cap=" << ee_floor << "/" << ee_cap
             << " main floor/cap=" << main_floor << "/" << main_cap
@@ -192,6 +196,24 @@ static void kl_minimization_parity(coord* y, tsneparams params,
   coord* uy    = new coord [n*d];
   coord* gains = new coord [n*d];
   for (int i = 0; i < n*d; i++) { uy[i] = .0; gains[i] = 1.0; }
+
+  // ----- best-state restore
+  // Track the lowest-KL embedding reached at any block boundary (EE and main)
+  // and restore it into y at the end if the final block regressed. Only the
+  // coordinates y are restored (a checkpoint of the embedding); the gains and
+  // momentum velocity are never rolled back.
+  coord* best_y = new coord [n*d];
+  matval best_cost = std::numeric_limits<double>::infinity();
+  int best_iter = -1;
+  const char* best_stage = nullptr;
+  auto consider_best = [&](const char* stage, int iter, matval C) {
+    if (C < best_cost) {
+      std::copy(y, y + n*d, best_y);
+      best_cost = C;
+      best_iter = iter;
+      best_stage = stage;
+    }
+  };
 
   double timeFattr = 0.0, timeFrep = 0.0;
   double stageAcc[6] = {0,0,0,0,0,0};
@@ -220,6 +242,7 @@ static void kl_minimization_parity(coord* y, tsneparams params,
   matval kl_prev = report_cost(zeta);
   matval kl = kl_prev;
   matval kl_diff = std::numeric_limits<double>::infinity();
+  consider_best("EE", ee_iter, kl_prev);
 
   while (ee_iter <= ee_cap &&
          (conv_tol <= 0 || ee_iter <= ee_floor || kl_diff > conv_tol * kl)) {
@@ -232,6 +255,7 @@ static void kl_minimization_parity(coord* y, tsneparams params,
     std::cout << "EE iteration " << ee_iter << ": error is " << C
               << " (KLDRC: " << (kl != 0 ? 100.0 * kl_diff / kl : 0.0)
               << "%)" << std::endl;
+    consider_best("EE", ee_iter, C);
   }
   std::cout << "EE phase ended after " << ee_iter << " iterations" << std::endl;
 
@@ -252,7 +276,22 @@ static void kl_minimization_parity(coord* y, tsneparams params,
     std::cout << "Main iteration " << main_iter << ": error is " << C
               << " (KLDRC: " << (kl != 0 ? 100.0 * kl_diff / kl : 0.0)
               << "%)" << std::endl;
+    consider_best("main", main_iter, C);
   }
+
+  // ----- best-state restore: if the final block's cost regressed above the
+  // best embedding reached anywhere in the run, restore that best embedding.
+  matval final_cost = kl;
+  if (best_cost < final_cost) {
+    std::copy(best_y, best_y + n*d, y);
+    std::cout << "[twophase] best-state restore: restored y (cost "
+              << final_cost << " -> " << best_cost << ") from " << best_stage
+              << " iteration " << best_iter << std::endl;
+  } else {
+    std::cout << "[twophase] best-state restore: no restore (final cost "
+              << final_cost << " <= best " << best_cost << ")" << std::endl;
+  }
+  delete [] best_y;
 
   delete [] dy;
   delete [] uy;
@@ -279,8 +318,8 @@ void kl_minimization(coord* y,
                      BiCsb<matval, matidx> *csb,
                      double **timeInfo = nullptr){
 
-  if (params.parity) {
-    kl_minimization_parity(y, params, csb, timeInfo);
+  if (params.twophase) {
+    kl_minimization_twophase(y, params, csb, timeInfo);
     return;
   }
 
@@ -406,7 +445,7 @@ void kl_minimization(coord* y,
       // i.e. improvement fell below 1% OR the error regressed (improve < 0,
       // which makes the condition true because the RHS is non-negative).
       // params.conv_checks is ignored by the GD loop (kept for ABI compat).
-      // openTSNE parity: the convergence stop is NEVER evaluated before the
+      // openTSNE twophase: the convergence stop is NEVER evaluated before the
       // main-phase floor (earlyIter + 500). openTSNE's pca_tsne.optimize uses
       // `main_iter <= 500` as the floor before any early-exit logic, so the
       // first eligible check here is the first iterPrint multiple >= earlyIter

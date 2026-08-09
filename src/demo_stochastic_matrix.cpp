@@ -49,16 +49,16 @@ void printUsage(){
     "                 KLD). Stop when (prev_kl - kl) <= tol * kl, i.e.\n"
     "                 improvement < tol or regression. Default 0.01 (1%).\n"
     "                 -q 0 disables early exit.\n"
-    "  -P             openTSNE parity schedule: two-phase GD (EE + main) with\n"
+    "  -T             openTSNE twophase schedule: two-phase GD (EE + main) with\n"
     "                 the data-adaptive openTSNE learning rates, momentum\n"
     "                 switched at the EE/main boundary, per-phase sign-aware\n"
     "                 convergence floors/caps. Default OFF (single-eta mode).\n"
-    "  -E <eta>       [parity] EE-phase learning rate; 0 (default) selects\n"
+    "  -E <eta>       [twophase] EE-phase learning rate; 0 (default) selects\n"
     "                 auto max(2, floor(n/early_exagg)) with early_exagg =\n"
     "                 max(4, min(100, floor(n*0.00025)))\n"
-    "  -C <iter>      [parity] EE-phase iteration cap (default 2000)\n"
+    "  -C <iter>      [twophase] EE-phase iteration cap (default 2000)\n"
     "\n"
-    "In parity mode (-P), -a is the EE exaggeration (0 = auto early_exagg),\n"
+    "In twophase mode (-T), -a is the EE exaggeration (0 = auto early_exagg),\n"
     "-t is the MAIN learning rate (0 = auto max(200, min(64e3, n*0.1))), -e is\n"
     "the EE floor (default 250), -m is the MAIN cap (default 10000; floors/caps\n"
     "reproduce openTSNE's while-loop semantics, including the +1 block past the\n"
@@ -148,7 +148,7 @@ int main(int argc, char **argv)
   // Shut GetOpt error messages down (return '?'): 
   opterr = 0;
 
-  while ( (opt = getopt(argc, argv, "l:d:a:m:e:h:p:t:M:F:c:q:i:PE:C:")) != -1 ) { 
+  while ( (opt = getopt(argc, argv, "l:d:a:m:e:h:p:t:M:F:c:q:i:TE:C:")) != -1 ) { 
     switch ( opt ) {
     case 'l':
       sscanf(optarg, "%lf", &params.lambda);
@@ -186,8 +186,8 @@ int main(int argc, char **argv)
     case 'q':
       sscanf(optarg, "%lf", &params.conv_tol);
       break;
-    case 'P':
-      params.parity = true;
+    case 'T':
+      params.twophase = true;
       break;
     case 'E':
       sscanf(optarg, "%lf", &params.ee_eta);
