@@ -10,6 +10,7 @@
 */
 
 
+#include <cmath>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -102,7 +103,15 @@ static bool readInitFile(const char *path, int n, int d, std::vector<coord> &out
     std::istringstream ls(line);
     coord v;
     int cols = 0;
-    while (ls >> v) { out.push_back(v); ++cols; }
+    while (ls >> v) {
+      if (!std::isfinite(v)) break;
+      out.push_back(v); ++cols;
+    }
+    if (!ls.eof()) {
+      std::cerr << "Error: init file '" << path << "' row " << rows + 1
+                << " holds a value that is not a finite number" << std::endl;
+      return false;
+    }
     if (cols != d) {
       std::cerr << "Error: init file '" << path << "' row " << rows + 1
                 << " has " << cols << " values; expected " << d

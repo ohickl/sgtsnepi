@@ -186,8 +186,28 @@ bool testRepulsiveTermWithGap( int n, int d, int np){
 
 }
 
-//! Start coordinates belong to the points in input order. One step of size ~0 returns them.
-bool testStartOrder( int n, int d ){
+//! Every point linked to every other one, column-stochastic.
+sparse_matrix completeGraph( int n ){
+
+  sparse_matrix P;
+  P.m = n; P.n = n; P.nnz = n*(n-1);
+  P.col = new matidx [n+1];
+  P.row = new matidx [P.nnz];
+  P.val = new matval [P.nnz];
+  int k = 0;
+  for (int j = 0; j<n; j++){
+    P.col[j] = k;
+    for (int i = 0; i<n; i++)
+      if (i != j){ P.row[k] = i; P.val[k++] = 1.0/(n-1); }
+  }
+  P.col[n] = k;
+
+  return P;
+
+}
+
+//! Every point linked to its neighbours 1 and 17 places away on a ring.
+sparse_matrix ringGraph( int n ){
 
   sparse_matrix P;
   P.m = n; P.n = n; P.nnz = 4*n;
@@ -201,6 +221,49 @@ bool testStartOrder( int n, int d ){
     for (int k = 0; k<4; k++){ P.row[4*j+k] = nb[k]; P.val[4*j+k] = 0.25; }
   }
   P.col[n] = 4*n;
+
+  return P;
+
+}
+
+//! A graph too small for the block layout of all workers: same force as without blocks, and a finite embedding.
+bool testSmallGraph( int n, int d ){
+
+  sparse_matrix P = completeGraph( n );
+  double *x  = generateRandomCoord( n, d );
+  double *Fg = new double [n*d] ();
+  double *Ft = new double [n*d] ();
+  pq( Fg, x, P.val, P.row, P.col, n, d );
+  BiCsb<matval, matidx> *csb = prepareCSB<matval, matidx>
+    ( P.val, P.row, P.col, P.nnz, P.m, P.n, 0, 0 );
+  csb_pq( NULL, NULL, csb, x, Ft, n, d, 0, 0, 0 );
+
+  bool flag = true;
+  for (int i = 0; i<n*d; i++)
+    if ( !(std::fabs( Fg[i] - Ft[i] ) <= 1e-10) ) flag = false;
+
+  deallocate(csb);
+  delete [] x;
+  delete [] Fg;
+  delete [] Ft;
+
+  tsneparams params;
+  params.n = n; params.d = d; params.np = getWorkers();
+  params.maxIter = 50; params.earlyIter = 10; params.eta = 1;
+
+  coord *y = sgtsne( completeGraph( n ), params );   // prepareCSB has freed P
+  for (int i = 0; i<n*d; i++)
+    if ( !std::isfinite( y[i] ) ) flag = false;
+  delete [] y;
+
+  return flag;
+
+}
+
+//! Start coordinates belong to the points in input order. One step of size ~0 returns them.
+bool testStartOrder( int n, int d ){
+
+  sparse_matrix P = ringGraph( n );
 
   double *start = new double [n*d];
   for (int i = 0; i<n; i++)
@@ -216,7 +279,7 @@ bool testStartOrder( int n, int d ){
 
   bool flag = true;
   for (int i = 0; i<n*d; i++)
-    if ( std::fabs( y[i] - start[i] ) > 1e-12 ) flag = false;
+    if ( !(std::fabs( y[i] - start[i] ) <= 1e-12) ) flag = false;   // NaN fails
 
   delete [] start;
   delete [] y;
@@ -284,6 +347,16 @@ int main(void)
     n_pass +=  status;
     n_fail += !status;
     std::cout << (status ? "PASS" : "FAIL!!!") << std::endl;
+  }
+
+  std::cout << "\n - Small graphs\n";
+
+  int small[4] = {5, 9, 33, 70};
+  for (int j = 0; j < 4; j++){
+    bool ok = testSmallGraph(small[j], 2);
+    n_pass +=  ok;
+    n_fail += !ok;
+    std::cout << "   > N = " << small[j] << " D = 2..." << (ok ? "PASS" : "FAIL!!!") << std::endl;
   }
 
   std::cout << "\n - Order of the start coordinates\n";

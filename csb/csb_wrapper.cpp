@@ -43,7 +43,12 @@ BiCsb<NT,IT> * prepareCSB( NT *values, IT *rows, IT *cols,
   csc->SetPointers( cols, rows, values, nzmax, m, n, 0 );
 
   workers = __cilkrts_get_nworkers();
-  
+
+  // The block layout needs more than SLACKNESS*workers rows (rounded up to a power
+  // of 2), or a serial layout. A smaller matrix is laid out for fewer workers.
+  IT rows2 = nextpoweroftwo( m < n ? m : n );
+  while (workers > 1 && rows2 <= static_cast<IT>( SLACKNESS * workers )) workers--;
+
   BiCsb<NT,IT> *bicsb = new BiCsb<NT, IT>(*csc, workers, forcelogbeta);
 
   // clean CSB-type CSC object
