@@ -142,6 +142,8 @@ if get_option('enable_demos')
                                                             libs_dep_dict['lz4']],
                                             install : true, install_dir : 'bin',
                                             install_rpath : get_option('prefix') / 'lib')
+  test('start files', find_program('bash'),
+       args : [files('src/test_start_file.sh'), demo_stochastic_matrix])
 endif
 
 # test
