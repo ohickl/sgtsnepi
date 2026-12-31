@@ -249,11 +249,11 @@ bool testSmallGraph( int n, int d ){
 
   tsneparams params;
   params.n = n; params.d = d; params.np = getWorkers();
-  params.maxIter = 50; params.earlyIter = 10; params.eta = 1;
+  params.maxIter = 200; params.earlyIter = 100;   // default learning rate
 
   coord *y = sgtsne( completeGraph( n ), params );   // prepareCSB has freed P
   for (int i = 0; i<n*d; i++)
-    if ( !std::isfinite( y[i] ) ) flag = false;
+    if ( !(std::fabs( y[i] ) < 200) ) flag = false;   // not flown apart, not NaN
   delete [] y;
 
   return flag;

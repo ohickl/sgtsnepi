@@ -53,7 +53,19 @@ void update_positions(dataPoint * const dY,
     gains[i] = (sign(dY[i]) != sign(uY[i])) ? (gains[i] + .2) : (gains[i] * .8);
     if(gains[i] < .01) gains[i] = .01;
     uY[i] = momentum * uY[i] - eta * gains[i] * dY[i];
-    Y[i] = Y[i] + uY[i];
+  }
+
+  // Cut long steps, as openTSNE does (max_step_norm = 5): with few points the
+  // learning rate is too high, and the points fly apart without this limit.
+  const double maxStep = 5;
+  cilk_for(int n = 0; n < N; n++){
+    double norm = 0;
+    for(int d = 0; d < no_dims; d++) norm += uY[n*no_dims + d] * uY[n*no_dims + d];
+    norm = sqrt( norm );
+    for(int d = 0; d < no_dims; d++){
+      if(norm > maxStep) uY[n*no_dims + d] *= maxStep / norm;
+      Y[n*no_dims + d] += uY[n*no_dims + d];
+    }
   }
 
   // find mean

@@ -11,6 +11,7 @@
 
 
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -99,19 +100,20 @@ static bool readInitFile(const char *path, int n, int d, std::vector<coord> &out
   std::string line;
   int rows = 0;
   while (std::getline(in, line)) {
-    if (line.empty()) continue;   // tolerate trailing/blank lines
     std::istringstream ls(line);
-    coord v;
+    std::string word;
     int cols = 0;
-    while (ls >> v) {
-      if (!std::isfinite(v)) break;
+    while (ls >> word) {
+      char *end;
+      coord v = std::strtod(word.c_str(), &end);
+      if (*end != '\0' || !std::isfinite(v)) {
+        std::cerr << "Error: init file '" << path << "' row " << rows + 1
+                  << " holds '" << word << "', not a finite number" << std::endl;
+        return false;
+      }
       out.push_back(v); ++cols;
     }
-    if (!ls.eof()) {
-      std::cerr << "Error: init file '" << path << "' row " << rows + 1
-                << " holds a value that is not a finite number" << std::endl;
-      return false;
-    }
+    if (cols == 0) continue;   // tolerate blank lines
     if (cols != d) {
       std::cerr << "Error: init file '" << path << "' row " << rows + 1
                 << " has " << cols << " values; expected " << d
