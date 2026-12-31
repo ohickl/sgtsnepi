@@ -13,6 +13,7 @@
 #include "gradient_descend.hpp"
 #include <algorithm>
 #include <cmath>
+#include "stop_test.hpp"
 #include <cfloat>
 #include <cstdlib>
 #include <climits>
@@ -22,6 +23,9 @@
 
 #include "timers.hpp"
 #include "qq.hpp"
+
+//! Up to this many points the repulsive forces are summed over all pairs.
+static const int EXACT_POINTS = 256;
 
 template <class dataPoint>
 void compute_dy(dataPoint       * const dy,
@@ -120,13 +124,17 @@ double compute_gradient(dataPoint *dy,
   // ------ Compute QQ (frep)
   start = tsne_start_timer();
   double zeta;
-  if (timeInfo != nullptr)
+  if (n <= EXACT_POINTS) {
+    // The grid loses too many digits when few points lie far apart: the sum
+    // over all pairs (zeta) can come out negative and turn the forces around.
+    zeta = computeFrepulsive_exact(Frep, y, n, d);
+    if (timeInfo != nullptr) std::fill(timeInfo + 1, timeInfo + 6, 0.0);
+  } else if (timeInfo != nullptr)
     zeta = computeFrepulsive_interp(Frep, y, n, d, params.h, params.np,
                                            &timeInfo[1]);
   else
     zeta = computeFrepulsive_interp(Frep, y, n, d, params.h, params.np);
   *timeFrep += tsne_stop_timer("QQ", start);
-  // double zeta = computeFrepulsive_exact(Frep, y, n, d);
 
   // ----- Compute gradient (dY)
   compute_dy(dy, Fattr, Frep, n, d, params.alpha);
@@ -253,15 +261,18 @@ static void kl_minimization_twophase(coord* y, tsneparams params,
   int ee_iter = 3;
   matval kl_prev = report_cost(zeta);
   matval kl = kl_prev;
-  matval kl_diff = std::numeric_limits<double>::infinity();
+  matval kl_diff;
+  StopTest ee_stop(conv_tol);
+  bool stop = false;
   consider_best("EE", ee_iter, kl_prev);
 
   while (ee_iter <= ee_cap &&
-         (conv_tol <= 0 || ee_iter <= ee_floor || kl_diff > conv_tol * kl)) {
+         (conv_tol <= 0 || ee_iter <= ee_floor || !stop)) {
     zeta = run_block(opt_cycle, ee_alpha, ee_eta, params.momentum);
     ee_iter += opt_cycle;
     matval C = report_cost(zeta);
     kl_diff = kl_prev - C;
+    if (ee_iter > ee_floor) stop = ee_stop(kl_prev, C);
     kl_prev = C;
     kl = C;
     std::cout << "EE iteration " << ee_iter << ": error is " << C
@@ -275,14 +286,16 @@ static void kl_minimization_twophase(coord* y, tsneparams params,
   int main_iter = 0;
   kl_prev = report_cost(zeta);
   kl = kl_prev;
-  kl_diff = std::numeric_limits<double>::infinity();
+  StopTest main_stop(conv_tol);
+  stop = false;
 
   while (main_iter <= main_cap &&
-         (conv_tol <= 0 || main_iter <= main_floor || kl_diff > conv_tol * kl)) {
+         (conv_tol <= 0 || main_iter <= main_floor || !stop)) {
     zeta = run_block(opt_cycle, 1.0, main_eta, params.final_momentum);
     main_iter += opt_cycle;
     matval C = report_cost(zeta);
     kl_diff = kl_prev - C;
+    if (main_iter > main_floor) stop = main_stop(kl_prev, C);
     kl_prev = C;
     kl = C;
     std::cout << "Main iteration " << main_iter << ": error is " << C
@@ -294,7 +307,7 @@ static void kl_minimization_twophase(coord* y, tsneparams params,
   // ----- best-state restore: if the final block's cost regressed above the
   // best embedding reached anywhere in the run, restore that best embedding.
   matval final_cost = kl;
-  if (best_cost < final_cost) {
+  if (best_cost < final_cost || (std::isfinite(best_cost) && !std::isfinite(final_cost))) {
     std::copy(best_y, best_y + n*d, y);
     std::cout << "[twophase] best-state restore: restored y (cost "
               << final_cost << " -> " << best_cost << ") from " << best_stage
@@ -379,6 +392,7 @@ void kl_minimization(coord* y,
   // the KLD by at least conv_tol relative to the current error.
   double conv_tol = params.conv_tol;
   matval err_prev = 0;
+  StopTest stop(conv_tol);
 
   coord zeta = 0;
 
@@ -465,8 +479,7 @@ void kl_minimization(coord* y,
       // eligible check compares against the KLD at the floor.
       if (conv_tol > 0 && iter > 0) {
         if (iter >= params.earlyIter + 500) {
-          double improvement = err_prev - C;
-          if (improvement <= C * conv_tol) {
+          if (stop(err_prev, C)) {
             std::cout << "Convergence detected at iteration " << iter + 1
                       << ": improvement < tol% (KLD prev->cur: "
                       << err_prev << " -> " << C

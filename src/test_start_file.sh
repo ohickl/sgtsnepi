@@ -16,5 +16,7 @@ sed 's/$/ \r/' ok.txt > t.txt; try "trailing spaces and CRLF" 0
 for x in 1e9999 1e + - . xxx nan inf 0.5; do sed "3s/\$/ $x/" ok.txt > t.txt; try "row ends with $x" 1; done
 sed '3s/.*/0.003-0.002/' ok.txt > t.txt; try "no separator" 1
 head -5 ok.txt > t.txt; try "row missing" 1
+{ cat ok.txt; echo "0 0"; } > t.txt; try "row too many" 1
+sed '3s/ .*//' ok.txt > t.txt; try "column missing" 1
 rm t.txt; try "file missing" 1
 exit $bad

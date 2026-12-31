@@ -21,6 +21,7 @@
 #include "pq.hpp"
 #include "../csb/csb_wrapper.hpp"
 #include "sgtsne.hpp"
+#include "stop_test.hpp"
 
 #define N_NUM 3
 #define D_NUM 3
@@ -289,6 +290,20 @@ bool testStartOrder( int n, int d ){
 }
 
 
+//! The early exit with errors that are not finite, and as before with finite ones.
+bool testStopTest(){
+
+  const double bad = std::nan("");
+  StopTest stop(0.01);
+  bool flag = !stop(2.0, 1.0) && stop(1.0, 0.999) && stop(1.0, 1.1);
+  for (int i = 1; i<StopTest::MAX_UNDEFINED; i++) flag = flag && !stop(bad, bad);
+  flag = flag && !stop(2.0, 1.0);                                                  // counts from 0 again
+  for (int i = 1; i<StopTest::MAX_UNDEFINED; i++) flag = flag && !stop(1.0, bad);
+  return flag && stop(bad, 1.0);
+
+}
+
+
 int main(void)
 {
 
@@ -348,6 +363,11 @@ int main(void)
     n_fail += !status;
     std::cout << (status ? "PASS" : "FAIL!!!") << std::endl;
   }
+
+  bool stopOk = testStopTest();
+  n_pass +=  stopOk;
+  n_fail += !stopOk;
+  std::cout << "\n - Early exit..." << (stopOk ? "PASS" : "FAIL!!!") << std::endl;
 
   std::cout << "\n - Small graphs\n";
 
