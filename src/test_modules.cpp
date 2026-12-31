@@ -12,12 +12,15 @@
 #include <iostream>
 #include <random>
 #include <cstring>
+#include <cmath>
+#include <algorithm>
 
 #include <cilk/cilk.h>
 #include "utils.hpp"
 #include "qq.hpp"
 #include "pq.hpp"
 #include "../csb/csb_wrapper.hpp"
+#include "sgtsne.hpp"
 
 #define N_NUM 3
 #define D_NUM 3
@@ -156,6 +159,73 @@ bool testRepulsiveTerm( int n, int d, int np){
 }
 
 
+//! Points in two groups with empty grid rows between them.
+bool testRepulsiveTermWithGap( int n, int d, int np){
+
+  double *y  = generateRandomCoord( n, d );
+  for (int i = 0; i<n*d; i++)
+    y[i] = y[i] < 0.5 ? 1.2*y[i] : 0.8 + 1.2*y[i];   // [0,0.6) and [1.4,2)
+
+  double *Fg = new double [n*d] ();
+  double *Ft = new double [n*d] ();
+
+  computeFrepulsive_exact(Fg, y, n, d);
+  computeFrepulsive_interp(Ft, y, n, d, 0.05, np);
+
+  double err = 0, ref = 0;
+  for (int i = 0; i<n*d; i++){
+    err += (Fg[i] - Ft[i]) * (Fg[i] - Ft[i]);
+    ref += Fg[i] * Fg[i];
+  }
+
+  delete [] y;
+  delete [] Fg;
+  delete [] Ft;
+
+  return std::sqrt( err / ref ) < 1e-3;
+
+}
+
+//! Start coordinates belong to the points in input order. One step of size ~0 returns them.
+bool testStartOrder( int n, int d ){
+
+  sparse_matrix P;
+  P.m = n; P.n = n; P.nnz = 4*n;
+  P.col = new matidx [n+1];
+  P.row = new matidx [4*n];
+  P.val = new matval [4*n];
+  for (int j = 0; j<n; j++){
+    int nb[4] = {(j+1)%n, (j+n-1)%n, (j+17)%n, (j+n-17)%n};
+    std::sort( nb, nb+4 );
+    P.col[j] = 4*j;
+    for (int k = 0; k<4; k++){ P.row[4*j+k] = nb[k]; P.val[4*j+k] = 0.25; }
+  }
+  P.col[n] = 4*n;
+
+  double *start = new double [n*d];
+  for (int i = 0; i<n; i++)
+    for (int k = 0; k<d; k++)
+      start[i*d+k] = 1e-3 * ( ((i*(2*k+1)) % n) - (n-1)/2.0 );
+
+  tsneparams params;
+  params.n = n; params.d = d; params.np = getWorkers();
+  params.maxIter = 1; params.earlyIter = 1;
+  params.eta = 1e-20; params.conv_tol = 0;
+
+  coord *y = sgtsne( P, params, start );
+
+  bool flag = true;
+  for (int i = 0; i<n*d; i++)
+    if ( std::fabs( y[i] - start[i] ) > 1e-12 ) flag = false;
+
+  delete [] start;
+  delete [] y;
+
+  return flag;
+
+}
+
+
 int main(void)
 {
 
@@ -203,6 +273,26 @@ int main(void)
       else
         std::cout << "FAIL!!!" << std::endl;
     }
+  }
+
+  std::cout << "\n - Repulsive term with empty grid rows [QQ]\n";
+
+  for (int j = 0; j < D_NUM; j++){
+    std::cout << "   > N = " << n[0] << " D = " << d[j] << "..." << std::flush;
+
+    bool status = testRepulsiveTermWithGap(n[0], d[j], np);
+    n_pass +=  status;
+    n_fail += !status;
+    std::cout << (status ? "PASS" : "FAIL!!!") << std::endl;
+  }
+
+  std::cout << "\n - Order of the start coordinates\n";
+
+  for (int j = 1; j < D_NUM; j++){
+    bool status = testStartOrder(1024, d[j]);
+    n_pass +=  status;
+    n_fail += !status;
+    std::cout << "   > N = 1024 D = " << d[j] << "..." << (status ? "PASS" : "FAIL!!!") << std::endl;
   }
 
   std::cout << "\n\n *** SUMMARY ***\n";

@@ -148,7 +148,9 @@ coord * sgtsne(sparse_matrix P, tsneparams params,
     
   } else {
 
-    std::copy( y_in, y_in + params.n*params.d, y );
+    for (int i=0; i<params.n; i++)
+      for (int j=0; j<params.d; j++)
+        y[ iperm[i]*params.d + j ] = y_in[ i*params.d + j ];
     
   }
 

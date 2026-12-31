@@ -328,9 +328,11 @@ void gridSizeAndIdx( uint32_t * const ib,
     
     cb[idxNew]++;
 
-    if (idxNew != idxCur) ib[idxNew+1] = i+1;
-
   }
+
+  // start of a row = number of points in the rows before it, empty rows included
+  ib[0] = 0;
+  for (uint32_t k = 1; k < nGridDim; k++) ib[k] = ib[k-1] + cb[k-1];
   
 }
 

@@ -67,8 +67,8 @@ void printUsage(){
     "                 x d columns of row-major, whitespace-separated values, in\n"
     "                 the same format as the embedding.txt output. A missing\n"
     "                 file or an inconsistent shape (row/column count mismatch\n"
-    "                 vs the graph and -d) warns and falls back to random init\n"
-    "                 (the default when -i is not given).\n"
+    "                 vs the graph and -d) is an error. Without -i the start is\n"
+    "                 random.\n"
     "\n"
     "Output: embedding.txt (n rows x d columns, row-major) AND embedding.bin\n"
     "(n x d float64, row-major) in the current working directory.\n"
@@ -83,14 +83,14 @@ void printUsage(){
   The file must contain exactly n rows of d whitespace-separated coordinates
   each, matching the embedding.txt output format. On success the vector is
   filled and true is returned; on an unreadable file, a wrong number of rows,
-  or a wrong column count on any row, a warning is printed and false is
-  returned so the caller can fall back to random initialization.
+  or a wrong column count on any row, an error is printed and false is
+  returned.
 */
 static bool readInitFile(const char *path, int n, int d, std::vector<coord> &out){
   std::ifstream in(path);
   if (!in) {
-    std::cerr << "Warning: cannot open init file '" << path
-              << "'; using random initialization" << std::endl;
+    std::cerr << "Error: cannot open init file '" << path
+              << "'" << std::endl;
     return false;
   }
   out.clear();
@@ -104,17 +104,17 @@ static bool readInitFile(const char *path, int n, int d, std::vector<coord> &out
     int cols = 0;
     while (ls >> v) { out.push_back(v); ++cols; }
     if (cols != d) {
-      std::cerr << "Warning: init file '" << path << "' row " << rows + 1
+      std::cerr << "Error: init file '" << path << "' row " << rows + 1
                 << " has " << cols << " values; expected " << d
-                << " columns; using random initialization" << std::endl;
+                << " columns" << std::endl;
       return false;
     }
     ++rows;
   }
   if (rows != n) {
-    std::cerr << "Warning: init file '" << path << "' has " << rows
+    std::cerr << "Error: init file '" << path << "' has " << rows
               << " rows; expected " << n
-              << "; using random initialization" << std::endl;
+              << std::endl;
     return false;
   }
   return true;
@@ -219,10 +219,10 @@ int main(int argc, char **argv)
 
   // ~~~~~~~~~~ Run SG-t-SNE
   std::vector<coord> y_init;
-  if (!initfile.empty() &&
-      readInitFile(initfile.c_str(), params.n, params.d, y_init))
+  if (!initfile.empty()) {
+    if (!readInitFile(initfile.c_str(), params.n, params.d, y_init)) return 1;
     y = sgtsne( P, params, y_init.data() );
-  else
+  } else
     y = sgtsne( P, params );
 
   // ~~~~~~~~~~ export results
